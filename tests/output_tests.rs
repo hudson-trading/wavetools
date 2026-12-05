@@ -549,6 +549,34 @@ fn fst_rejects_events_without_replacing_output() {
 }
 
 #[test]
+fn fst_export_rejects_time_zero_delta_cycles() {
+    let temp = Temp::new();
+    // fst-writer snapshots time 0: a signal that changes more than once there
+    // keeps only the last value, so the export must fail instead of losing
+    // the earlier changes.
+    let input = temp.input("$var wire 8 ! a [7:0] $end\n$enddefinitions $end\n#0\nb00000000 !\nb11111111 !\n#5\nb10101010 !\n");
+    let out = temp.path("out.fst");
+    let result = cat(&[&input, "-o", &out]);
+    assert!(!result.status.success());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("time 0"), "stderr: {stderr}");
+    assert!(stderr.contains("--out-format vcd"), "stderr: {stderr}");
+    // VCD output keeps both changes.
+    let out = temp.path("out.vcd");
+    success(cat(&[&input, "-o", &out]));
+    let text = fs::read_to_string(out).unwrap();
+    assert!(text.contains("b00000000 !\n"), "out: {text}");
+    assert!(text.contains("b11111111 !\n"), "out: {text}");
+    // Repeating the same value at time 0 loses nothing and is allowed.
+    let input = temp.input("$var wire 1 ! a $end\n$enddefinitions $end\n#0\n1!\n1!\n#5\n0!\n");
+    success(cat(&[&input, "-o", &temp.path("out.fst")]));
+    // A first change at time 0 followed by a different value at a later time
+    // is unaffected.
+    let input = temp.input("$var wire 1 ! a $end\n$enddefinitions $end\n#0\n0!\n#5\n1!\n1!\n");
+    success(cat(&[&input, "-o", &temp.path("out.fst")]));
+}
+
+#[test]
 fn no_date_omits_recording_time_without_changing_waveform() {
     let temp = Temp::new();
     let input = temp.input("$date\nThu Oct 22 08:01:32 2026\n$end\n$version\nTest producer\n$end\n$timescale 1ns $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0\n0!\n#10\n1!\n");
