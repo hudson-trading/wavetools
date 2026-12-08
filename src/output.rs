@@ -23,27 +23,6 @@ fn err(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
 
-/// The value an FST change stores: lowercased and extended to full width the
-/// way `Body::change` does, so that equal values compare equal.
-fn fst_stored_value(value: &OutputValue<'_>, size: usize) -> Vec<u8> {
-    let OutputValue::Bytes(value) = value else {
-        return Vec::new();
-    };
-    let value = value.as_ref();
-    if value.len() == size && !value.iter().any(u8::is_ascii_uppercase) {
-        return value.to_vec();
-    }
-    let fill = match value.first().map(u8::to_ascii_lowercase) {
-        Some(b'x') => b'x',
-        Some(b'z') => b'z',
-        _ => b'0',
-    };
-    let mut out = Vec::with_capacity(size);
-    out.resize(size.saturating_sub(value.len()), fill);
-    out.extend(value.iter().map(u8::to_ascii_lowercase));
-    out
-}
-
 fn is_real(t: &str) -> bool {
     matches!(t, "real" | "realtime" | "shortreal" | "real_parameter")
 }
@@ -379,8 +358,6 @@ pub struct WaveOutputOptions {
 /// FST output emits module scopes and omits extended annotations.
 /// FST output currently supports fixed-width four-state signals only;
 /// events, real values, and variable-length strings require changes to `fst-writer`.
-/// A signal may change only once at time 0, which fst-writer snapshots to a
-/// single value; more than one distinct value there is rejected.
 pub fn write_wave_file(
     path: &Path,
     format: WaveFormat,
@@ -459,7 +436,6 @@ pub fn write_wave_file(
             .and_then(|info| info.vars.first()),
     };
     let mut initial = HashMap::new();
-    let mut time_zero = HashMap::new();
     let mut current = None;
     let mut initial_open = false;
     let mut final_time = start;
@@ -495,23 +471,6 @@ pub fn write_wave_file(
             }
             body.time(time)?;
             current = Some(time);
-        }
-        if format == WaveFormat::Fst && time == 0 {
-            // fst-writer snapshots time 0: changes there collapse to the last
-            // value, so a second distinct value would be silently dropped.
-            let stored = fst_stored_value(&value, var.meta.size as usize);
-            match time_zero.entry(handle) {
-                std::collections::hash_map::Entry::Occupied(entry) => {
-                    if entry.get() != &stored {
-                        return Err(err("FST output keeps only the final value at time 0, \
-                             but a signal changes more than once there; \
-                             use --out-format vcd"));
-                    }
-                }
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(stored);
-                }
-            }
         }
         body.change(handle, value, var)
     })?;
