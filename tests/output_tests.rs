@@ -549,6 +549,26 @@ fn fst_rejects_events_without_replacing_output() {
 }
 
 #[test]
+fn fst_export_keeps_last_value_at_time_zero() {
+    let temp = Temp::new();
+    // Pins current behavior. fst-writer snapshots time 0, so a signal that
+    // changes more than once there keeps only the last value in FST output.
+    // Tracked upstream in https://github.com/ekiwi/fst-writer/pull/16; once a
+    // fst-writer release includes that fix, this test should be updated.
+    let input = temp.input("$var wire 8 ! a [7:0] $end\n$enddefinitions $end\n#0\nb00000000 !\nb11111111 !\n#5\nb10101010 !\n");
+    let out = temp.path("out.fst");
+    success(cat(&[&input, "-o", &out]));
+    let text = success(cat(&[&out]));
+    assert_eq!(text, "0 a [7:0] 11111111\n5 a [7:0] 10101010\n");
+    // VCD output keeps both changes.
+    let out = temp.path("out.vcd");
+    success(cat(&[&input, "-o", &out]));
+    let text = fs::read_to_string(out).unwrap();
+    assert!(text.contains("b00000000 !\n"), "out: {text}");
+    assert!(text.contains("b11111111 !\n"), "out: {text}");
+}
+
+#[test]
 fn no_date_omits_recording_time_without_changing_waveform() {
     let temp = Temp::new();
     let input = temp.input("$date\nThu Oct 22 08:01:32 2026\n$end\n$version\nTest producer\n$end\n$timescale 1ns $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0\n0!\n#10\n1!\n");
