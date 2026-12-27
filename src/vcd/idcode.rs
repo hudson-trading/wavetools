@@ -33,8 +33,13 @@ const ID_CHAR_MIN: u8 = b'!';
 const ID_CHAR_MAX: u8 = b'~';
 const NUM_ID_CHARS: u64 = (ID_CHAR_MAX - ID_CHAR_MIN + 1) as u64;
 
+/// Every ID of up to nine characters encodes below this value (94^9 + ... + 94
+/// is about 5.8e17), so the parser can hand out codes from here up for IDs that
+/// do not fit, or whose encoding lands in this range, without a collision.
+const INTERNED_BASE: u64 = 1 << 63;
+
 impl IdCode {
-    fn new(v: &[u8]) -> Result<IdCode, InvalidIdCode> {
+    pub(super) fn new(v: &[u8]) -> Result<IdCode, InvalidIdCode> {
         if v.is_empty() {
             return Err(InvalidIdCode::Empty);
         }
@@ -50,6 +55,22 @@ impl IdCode {
                 .ok_or(InvalidIdCode::TooLong)?;
         }
         Ok(IdCode(result - 1))
+    }
+
+    /// Returns `true` if every byte of `v` may appear in an ID.
+    pub(super) fn valid_chars(v: &[u8]) -> bool {
+        v.iter().all(|i| (ID_CHAR_MIN..=ID_CHAR_MAX).contains(i))
+    }
+
+    /// Returns `true` if this code is the direct encoding of an ID below
+    /// the range the parser reserves for interned IDs.
+    pub(super) fn is_direct(&self) -> bool {
+        self.0 < INTERNED_BASE
+    }
+
+    /// The code the parser assigns to the `n`th interned ID of a file.
+    pub(super) fn interned(n: usize) -> IdCode {
+        IdCode(INTERNED_BASE + n as u64)
     }
 
     /// An arbitrary IdCode with a short representation.

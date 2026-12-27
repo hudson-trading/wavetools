@@ -1,9 +1,10 @@
+use std::collections::HashMap;
 use std::num::{ParseIntError, ParseFloatError};
 use std::{io, fmt};
 use std::str::{from_utf8, FromStr};
 
 use super::{
-    Attribute, AttributeType, Command, Header, InvalidAttributeType, InvalidIdCode,
+    Attribute, AttributeType, Command, Header, IdCode, InvalidAttributeType, InvalidIdCode,
     InvalidMiscAttributeSubtype, InvalidReferenceIndex, InvalidScopeType, InvalidTimescaleUnit,
     InvalidValue, InvalidVarType, MiscAttributeSubtype, ReferenceIndex, Scope, ScopeItem,
     ScopeType, SimulationCommand, Value, Var,
@@ -63,6 +64,9 @@ pub struct Parser<R> {
     simulation_command: Option<SimulationCommand>,
     gtkwave_extensions: bool,
     ignore_unknown_attributes: bool,
+    /// IDs too long to encode in an [`IdCode`] directly, mapped to the codes
+    /// handed out for them.
+    long_ids: HashMap<Box<[u8]>, IdCode>,
 }
 
 impl<R: io::BufRead> Parser<R> {
@@ -91,6 +95,7 @@ impl<R: io::BufRead> Parser<R> {
             simulation_command: None,
             gtkwave_extensions: false,
             ignore_unknown_attributes: false,
+            long_ids: HashMap::new(),
         }
     }
 
@@ -342,7 +347,7 @@ impl<R: io::BufRead> Parser<R> {
                 let var_type = super::VarType::from_str_ext(vt_tok, self.gtkwave_extensions)
                     .map_err(|e| self.error(e))?;
                 let size = self.read_token_parse()?;
-                let code = self.read_token_parse()?;
+                let code = self.read_id_code()?;
                 let reference = self.read_token_string()?;
 
                 let mut buf = [0; 32];
@@ -403,6 +408,50 @@ impl<R: io::BufRead> Parser<R> {
         }
     }
 
+    /// Reads an ID token. IDs that fit are encoded directly; longer ones (the
+    /// VCD standard puts no limit on their length) are given a code from a
+    /// reserved range, the same code each time the ID appears.
+    fn read_id_code(&mut self) -> Result<IdCode, io::Error> {
+        let mut buf = [0; 32];
+        let mut long_buf = Vec::new(); // only allocates for IDs over 32 bytes
+        let mut len = 0;
+        loop {
+            let b = self.read_byte()?;
+            if whitespace_byte(b) {
+                if len == 0 {
+                    continue;
+                }
+                break;
+            }
+            if let Some(p) = buf.get_mut(len) {
+                *p = b;
+            } else {
+                if long_buf.is_empty() {
+                    long_buf.extend_from_slice(&buf);
+                }
+                long_buf.push(b);
+            }
+            len += 1;
+        }
+        let token = if len <= buf.len() { &buf[..len] } else { &long_buf[..] };
+
+        match IdCode::new(token) {
+            Ok(id) if id.is_direct() => return Ok(id),
+            Ok(_) | Err(InvalidIdCode::TooLong) => {}
+            Err(e) => return Err(self.error(e).into()),
+        }
+        // TooLong can be reported before every character has been checked.
+        if !IdCode::valid_chars(token) {
+            return Err(self.error(InvalidIdCode::InvalidChars).into());
+        }
+        if let Some(&id) = self.long_ids.get(token) {
+            return Ok(id);
+        }
+        let id = IdCode::interned(self.long_ids.len());
+        self.long_ids.insert(token.into(), id);
+        Ok(id)
+    }
+
     fn begin_simulation_command(&mut self, c: SimulationCommand) -> Result<Command, io::Error> {
         self.simulation_command = Some(c);
         Ok(Command::Begin(c))
@@ -413,7 +462,7 @@ impl<R: io::BufRead> Parser<R> {
     }
 
     fn parse_scalar(&mut self, initial: u8) -> Result<Command, io::Error> {
-        let id = self.read_token_parse()?;
+        let id = self.read_id_code()?;
         let val = Value::parse(initial).map_err(|e| self.error(e))?;
         Ok(Command::ChangeScalar(id, val))
     }
@@ -451,19 +500,19 @@ impl<R: io::BufRead> Parser<R> {
             self.end_of_line = false;
             if let Some(error) = invalid { return Err(self.error(error).into()); }
         }
-        let id = self.read_token_parse()?;
+        let id = self.read_id_code()?;
         Ok(Command::ChangeVector(id, val.into()))
     }
 
     fn parse_real(&mut self) -> Result<Command, io::Error> {
         let val = self.read_token_parse()?;
-        let id = self.read_token_parse()?;
+        let id = self.read_id_code()?;
         Ok(Command::ChangeReal(id, val))
     }
 
     fn parse_string(&mut self) -> Result<Command, io::Error> {
         let val = self.read_token_string()?;
-        let id = self.read_token_parse()?;
+        let id = self.read_id_code()?;
         Ok(Command::ChangeString(id, val))
     }
 
@@ -1782,4 +1831,55 @@ fn vector_scanning_preserves_invalid_value_lines_and_eof_errors() {
             assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
         }
     }
+}
+
+#[test]
+fn long_id_codes_are_interned_consistently() {
+    let long = "top.u_core.u_lsu.load_store_unit_valid_q"; // longer than any token buffer
+    let input = format!(
+        "$var wire 1 hbi_data__dec a $end\n\
+         $var wire 1 {long} b $end\n\
+         $var wire 1 n999999999 c $end\n\
+         $var wire 1 ! d $end\n\
+         $enddefinitions $end\n\
+         1hbi_data__dec\n0{long}\nb1 n999999999\nr1.5 hbi_data__dec\nsx {long}\n0!\n"
+    );
+    let commands = Parser::new(input.as_bytes()).collect::<io::Result<Vec<_>>>().unwrap();
+    let var_code = |i: usize| match &commands[i] {
+        Command::VarDef(_, _, code, _, _) => *code,
+        other => panic!("expected VarDef, got {other:?}"),
+    };
+    let (a, b, c, d) = (var_code(0), var_code(1), var_code(2), var_code(3));
+    // Short IDs keep their direct encoding.
+    assert_eq!(d, super::IdCode::from(0u32));
+    // Each long ID gets its own code, distinct from every directly encoded one.
+    // "n999999999" fits in a u64, but only in the range reserved for interning.
+    assert!(!"n999999999".parse::<super::IdCode>().unwrap().is_direct());
+    for x in [a, b, c] {
+        assert!(!x.is_direct());
+    }
+    assert!(a != b && b != c && a != c);
+    assert_eq!(
+        commands[5..],
+        [
+            Command::ChangeScalar(a, super::Value::V1),
+            Command::ChangeScalar(b, super::Value::V0),
+            Command::ChangeVector(c, "1".parse().unwrap()),
+            Command::ChangeReal(a, 1.5),
+            Command::ChangeString(b, "x".to_string()),
+            Command::ChangeScalar(d, super::Value::V0),
+        ]
+    );
+}
+
+#[test]
+fn long_id_codes_still_reject_invalid_characters() {
+    // 13 characters overflow the direct encoding before the space-free but
+    // non-printable byte at the start is reached.
+    let error = Parser::new(b"1\x7fbcdefghijklm\n".as_slice()).next().unwrap().unwrap_err();
+    let error = error.get_ref().unwrap().downcast_ref::<ParseError>().unwrap();
+    assert!(
+        matches!(error.kind(), ParseErrorKind::InvalidIdCode(super::InvalidIdCode::InvalidChars)),
+        "{error:?}"
+    );
 }

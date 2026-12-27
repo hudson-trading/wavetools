@@ -575,7 +575,7 @@ pub struct VcdData {
 /// file (streamed via an iterator-style parser)
 pub enum WaveReader {
     Fst(Box<FstFileReader>),
-    Vcd(VcdData),
+    Vcd(Box<VcdData>),
 }
 
 /// Convert a VCD scalar Value to its character representation
@@ -1128,7 +1128,7 @@ fn open_as_vcd(
         header,
     };
     Ok((
-        WaveReader::Vcd(vcd_data),
+        WaveReader::Vcd(Box::new(vcd_data)),
         WaveHierarchy {
             signal_map,
             names: tree,

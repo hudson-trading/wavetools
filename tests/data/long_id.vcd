@@ -1,0 +1,23 @@
+$timescale 1ns $end
+$scope module top $end
+$var wire 1 ! clk $end
+$var wire 4 hbi_data__dec data $end
+$var wire 4 hbi_data__dec data_alias $end
+$var wire 1 n999999999 ten_chars $end
+$var wire 1 top.u_core.u_lsu.load_store_unit_valid_q valid $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+0!
+b0000 hbi_data__dec
+0n999999999
+0top.u_core.u_lsu.load_store_unit_valid_q
+$end
+#5
+1!
+b1010 hbi_data__dec
+1top.u_core.u_lsu.load_store_unit_valid_q
+#10
+0!
+1n999999999
