@@ -565,9 +565,9 @@ fn create_fst_body(
     for _ in scopes {
         writer.up_scope().map_err(err)?;
     }
-    Ok(Body::Fst(
-        Box::new(writer.finish().map_err(err)?),
-        ids,
-        Vec::new(),
-    ))
+    let mut body = writer.finish().map_err(err)?;
+    // Keep changes that repeat a signal's value (e.g. from $dumpall), as VCD
+    // output does, so the exported FST has the same changes as the input.
+    body.set_deduplicate(false);
+    Ok(Body::Fst(Box::new(body), ids, Vec::new()))
 }

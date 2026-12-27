@@ -569,6 +569,21 @@ fn fst_export_keeps_last_value_at_time_zero() {
 }
 
 #[test]
+fn fst_export_keeps_repeated_values_after_time_zero() {
+    let temp = Temp::new();
+    // $dumpall re-dumps current values, so its changes repeat the previous value.
+    // FST output must keep them, like VCD output does, so a round trip matches.
+    let input = temp.input("$var wire 1 ! a $end\n$var wire 4 \" b [3:0] $end\n$enddefinitions $end\n#0\n0!\nb0 \"\n#5\n1!\n#10\n$dumpall\n1!\nb0000 \"\n$end\n#15\n0!\n");
+    let out = temp.path("out.fst");
+    success(cat(&[&input, "-o", &out]));
+    assert_eq!(
+        success(cat(&[&out])),
+        "0 a 0\n0 b [3:0] 0000\n5 a 1\n10 a 1\n10 b [3:0] 0000\n15 a 0\n"
+    );
+    success(diff(&[&input, &out]));
+}
+
+#[test]
 fn no_date_omits_recording_time_without_changing_waveform() {
     let temp = Temp::new();
     let input = temp.input("$date\nThu Oct 22 08:01:32 2026\n$end\n$version\nTest producer\n$end\n$timescale 1ns $end\n$var wire 1 ! a $end\n$enddefinitions $end\n#0\n0!\n#10\n1!\n");
