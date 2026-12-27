@@ -1,0 +1,5 @@
+top.clk  wire  1
+top.data  wire  4
+top.data_alias  wire  4
+top.ten_chars  wire  1
+top.valid  wire  1

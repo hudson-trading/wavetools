@@ -1,0 +1,11 @@
+0 top.clk 0
+0 top.data 0000
+0 top.data_alias 0000
+0 top.ten_chars 0
+0 top.valid 0
+5 top.clk 1
+5 top.data 1010
+5 top.data_alias 1010
+5 top.valid 1
+10 top.clk 0
+10 top.ten_chars 1
